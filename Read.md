@@ -15,26 +15,32 @@ L’objectif est de fournir aux utilisateurs une interface simple et efficace po
 
 - **Sélection du dataset** :  
   - Fontaines  
-  - Espaces verts   
+  - Espaces verts  
   - Équipements & activités  
+  - Persistance de la sélection dans le `localStorage`  
 
 - **Filtres généraux** :  
   - Arrondissement  
   - Recherche textuelle  
+  - Proche de ma position (géolocalisation avec calcul de distance type haversine)  
+  - Persistés dans le `localStorage`  
 
 - **Filtres spécifiques** :  
-  - Fontaines : disponibilité, type  
+  - Fontaines : disponibilité, type de fontaine  
   - Équipements : type, gratuit/payant  
-  - Espaces verts : type, ouvert/fermé  
+  - Espaces verts : type d’espace, ouvert/fermé  
 
-- **Résultats sous forme de cartes** : affichage lisible et responsive avec infos essentielles (adresse, type, état)  
+- **Résultats sous forme de cartes** :  
+  - Affichage lisible et responsive avec informations essentielles (adresse, type, état)  
 
-- **Pagination** : choix du nombre d’éléments par page (5, 10, 20, 50) et navigation entre pages  
+- **Pagination** :  
+  - Choix du nombre d’éléments par page (5, 10, 20, 50)  
+  - Navigation entre les pages  
 
 - **Gestion des données** :  
   - Données récupérées en direct depuis l’API Open Data Paris  
   - Mise en cache locale (`localStorage`) pendant 1h  
-  - Bouton pour forcer le rafraîchissement  
+  - Bouton pour forcer le rafraîchissement
 
 ---
 
