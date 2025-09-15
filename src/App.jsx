@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import Header from './components/Header';
 import FilterPanel from './components/FilterPanel';
 import DataTable from './components/DataTable';
-import { fetchAllData } from './services/api';
+import { fetchAllData, forceRefreshData } from './services/api';
 import './App.css';
 
 function App() {
@@ -12,12 +12,35 @@ function App() {
     equipements: []
   });
   const [filteredData, setFilteredData] = useState([]);
-  const [selectedDataset, setSelectedDataset] = useState('fontaines');
-  const [loading, setLoading] = useState(true);
-  const [filters, setFilters] = useState({
-    arrondissement: '',
-    search: ''
+  const [selectedDataset, setSelectedDataset] = useState(() => {
+    // Récupérer le dataset sélectionné depuis le localStorage ou utiliser 'fontaines' par défaut
+    return localStorage.getItem('selectedDataset') || 'fontaines';
   });
+  const [loading, setLoading] = useState(true);
+  const [filters, setFilters] = useState(() => {
+    // Récupérer les filtres depuis le localStorage ou utiliser les valeurs par défaut
+    const savedFilters = localStorage.getItem('filters');
+    return savedFilters ? JSON.parse(savedFilters) : {
+      arrondissement: '',
+      search: '',
+      dispo: '',
+      type_objet: '',
+      type: '',
+      payant: '',
+      type_ev: '',
+      ouvert_ferme: ''
+    };
+  });
+  const [lastUpdate, setLastUpdate] = useState(null);
+
+  // Sauvegarder les préférences dans le localStorage à chaque changement
+  useEffect(() => {
+    localStorage.setItem('selectedDataset', selectedDataset);
+  }, [selectedDataset]);
+
+  useEffect(() => {
+    localStorage.setItem('filters', JSON.stringify(filters));
+  }, [filters]);
 
   // Chargement des données au montage du composant
   useEffect(() => {
@@ -26,7 +49,8 @@ function App() {
         setLoading(true);
         const allData = await fetchAllData();
         setData(allData);
-        setFilteredData(allData.fontaines);
+        setFilteredData(allData[selectedDataset]);
+        setLastUpdate(new Date());
       } catch (error) {
         console.error('Erreur lors du chargement des données:', error);
       } finally {
@@ -35,7 +59,7 @@ function App() {
     };
 
     loadData();
-  }, []);
+  }, [selectedDataset]);
 
   // Application des filtres quand ils changent
   useEffect(() => {
@@ -46,7 +70,7 @@ function App() {
     if (filters.arrondissement) {
       result = result.filter(item => 
         item.fields.arrondissement && 
-        item.fields.arrondissement.includes(filters.arrondissement)|| item.fields.adresse_codepostale && item.fields.adresse_codepostale.includes(filters.arrondissement)
+        item.fields.arrondissement.includes(filters.arrondissement)
       );
     }
     
@@ -89,10 +113,25 @@ function App() {
     
     setFilteredData(result);
   }, [filters, selectedDataset, data]);
-  
-  // Gestionnaire de changement de filtre
+
+  // Gestionnaire pour changer les valeurs des filtres
   const handleFilterChange = (filterName, value) => {
     setFilters(prev => ({ ...prev, [filterName]: value }));
+  };
+
+  // Fonction pour forcer le rafraîchissement des données
+  const handleRefresh = async () => {
+    try {
+      setLoading(true);
+      const allData = await forceRefreshData();
+      setData(allData);
+      setFilteredData(allData[selectedDataset]);
+      setLastUpdate(new Date());
+    } catch (error) {
+      console.error('Erreur lors du rafraîchissement des données:', error);
+    } finally {
+      setLoading(false);
+    }
   };
 
   if (loading) {
@@ -101,7 +140,7 @@ function App() {
 
   return (
     <div className="app">
-      <Header />
+      <Header onRefresh={handleRefresh} lastUpdate={lastUpdate} />
       <div className="container">
         <FilterPanel 
           selectedDataset={selectedDataset}
