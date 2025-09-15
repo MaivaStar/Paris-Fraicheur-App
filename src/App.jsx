@@ -6,47 +6,17 @@ import Pagination from './components/Pagination';
 import { fetchAllData, forceRefreshData } from './services/api';
 import './App.css';
 
-// Fonctions utilitaires pour normaliser les arrondissements
-function normalizeArrondissementFilter(filterValue) {
-  const digits = filterValue.replace(/\D/g, '');
-  let twoDigits = digits.slice(-2);
-  if (twoDigits.length === 1) {
-    twoDigits = '0' + twoDigits;
-  }
-  return twoDigits;
-}
-
-function getArrondissementValue(item, datasetType) {
-  if (!item.fields) return null;
-  switch (datasetType) {
-    case 'fontaines':
-      return item.fields.commune;
-    case 'equipements':
-      return item.fields.arrondissement;
-    case 'espacesVerts':
-      return item.fields.adresse_codepostal || item.fields.arrondissement;
-    default:
-      return null;
-  }
-}
-
-function normalizeArrondissementValue(value, datasetType) {
-  if (!value) return null;
-  switch (datasetType) {
-    case 'fontaines':
-      const match = value.match(/\b(\d+)(?:ER|EME)?\s*ARRONDISSEMENT\b/i);
-      if (match) {
-        const num = match[1];
-        return num.padStart(2, '0');
-      }
-      return null;
-    case 'equipements':
-    case 'espacesVerts':
-      const digits = value.replace(/\D/g, '');
-      return digits.slice(-2).padStart(2, '0');
-    default:
-      return null;
-  }
+// Fonction pour calculer la distance entre deux points (formule haversine)
+function calculateDistance(lat1, lon1, lat2, lon2) {
+  const R = 6371; // Rayon de la Terre en km
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a = 
+    Math.sin(dLat/2) * Math.sin(dLat/2) +
+    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * 
+    Math.sin(dLon/2) * Math.sin(dLon/2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+  return R * c;
 }
 
 function App() {
@@ -70,10 +40,14 @@ function App() {
       type: '',
       payant: '',
       type_ev: '',
-      ouvert_ferme: ''
+      categorie: '',
+      ouvert_ferme: '',
+      nearby: false,
+      minRating: ''
     };
   });
   const [lastUpdate, setLastUpdate] = useState(null);
+  const [userLocation, setUserLocation] = useState(null);
   
   // États pour la pagination
   const [currentPage, setCurrentPage] = useState(1);
@@ -92,6 +66,30 @@ function App() {
   useEffect(() => {
     setCurrentPage(1);
   }, [filteredData]);
+
+  // Demander la géolocalisation de l'utilisateur
+  useEffect(() => {
+    if (filters.nearby) {
+      if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+          (position) => {
+            setUserLocation({
+              latitude: position.coords.latitude,
+              longitude: position.coords.longitude
+            });
+          },
+          (error) => {
+            console.error('Erreur de géolocalisation:', error);
+            alert('Impossible d\'accéder à votre position. Veuillez vérifier les paramètres de géolocalisation.');
+            setFilters(prev => ({ ...prev, nearby: false }));
+          }
+        );
+      } else {
+        alert('La géolocalisation n\'est pas supportée par votre navigateur.');
+        setFilters(prev => ({ ...prev, nearby: false }));
+      }
+    }
+  }, [filters.nearby]);
 
   // Chargement des données au montage du composant
   useEffect(() => {
@@ -117,14 +115,17 @@ function App() {
     const currentData = data[selectedDataset] || [];
     let result = [...currentData];
     
-    // Filtre par arrondissement (pour tous les datasets)
+    // Filtre par arrondissement
     if (filters.arrondissement) {
-      const normalizedFilter = normalizeArrondissementFilter(filters.arrondissement);
       result = result.filter(item => {
-        const arrondissementValue = getArrondissementValue(item, selectedDataset);
-        if (!arrondissementValue) return false;
-        const normalizedValue = normalizeArrondissementValue(arrondissementValue, selectedDataset);
-        return normalizedValue === normalizedFilter;
+        if (selectedDataset === 'fontaines') {
+          return item.fields.commune && item.fields.commune.includes(filters.arrondissement);
+        } else if (selectedDataset === 'equipements') {
+          return item.fields.arrondissement && item.fields.arrondissement.includes(filters.arrondissement);
+        } else if (selectedDataset === 'espacesVerts') {
+          return item.fields.adresse_codepostal && item.fields.adresse_codepostal.includes(filters.arrondissement);
+        }
+        return true;
       });
     }
     
@@ -136,6 +137,33 @@ function App() {
           value && value.toString().toLowerCase().includes(searchLower)
         )
       );
+    }
+    
+    // Filtre de proximité géographique
+    if (filters.nearby && userLocation) {
+      result = result.filter(item => {
+        let coords = null;
+        
+        if (selectedDataset === 'fontaines' && item.fields.geo_point_2d) {
+          coords = item.fields.geo_point_2d;
+        } else if (selectedDataset === 'equipements' && item.fields.geo_point_2d) {
+          coords = item.fields.geo_point_2d;
+        } else if (selectedDataset === 'espacesVerts' && item.fields.geom_x_y) {
+          coords = item.fields.geom_x_y;
+        }
+        
+        if (coords) {
+          const distance = calculateDistance(
+            userLocation.latitude,
+            userLocation.longitude,
+            coords[0],
+            coords[1]
+          );
+          return distance <= 2; // Dans un rayon de 2 km
+        }
+        
+        return false;
+      });
     }
     
     // Filtres spécifiques aux fontaines
@@ -158,7 +186,11 @@ function App() {
     
     // Filtres spécifiques aux espaces verts
     if (filters.type_ev && selectedDataset === 'espacesVerts') {
-      result = result.filter(item => item.fields.type_ev === filters.type_ev);
+      result = result.filter(item => {
+        // Vérifier à la fois type_ev et categorie
+        return item.fields.type_ev === filters.type_ev || 
+               item.fields.categorie === filters.type_ev;
+      });
     }
     
     if (filters.ouvert_ferme && selectedDataset === 'espacesVerts') {
@@ -166,7 +198,7 @@ function App() {
     }
     
     setFilteredData(result);
-  }, [filters, selectedDataset, data]);
+  }, [filters, selectedDataset, data, userLocation]);
 
   // Gestionnaire pour changer les valeurs des filtres
   const handleFilterChange = (filterName, value) => {
@@ -206,6 +238,7 @@ function App() {
           onDatasetChange={setSelectedDataset}
           filters={filters}
           onFilterChange={handleFilterChange}
+          userLocation={userLocation}
         />
         <div className="main-content-wrapper">
           <DataTable 
