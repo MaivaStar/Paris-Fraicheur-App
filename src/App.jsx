@@ -2,8 +2,52 @@ import { useState, useEffect } from 'react';
 import Header from './components/Header';
 import FilterPanel from './components/FilterPanel';
 import DataTable from './components/DataTable';
+import Pagination from './components/Pagination';
 import { fetchAllData, forceRefreshData } from './services/api';
 import './App.css';
+
+// Fonctions utilitaires pour normaliser les arrondissements
+function normalizeArrondissementFilter(filterValue) {
+  const digits = filterValue.replace(/\D/g, '');
+  let twoDigits = digits.slice(-2);
+  if (twoDigits.length === 1) {
+    twoDigits = '0' + twoDigits;
+  }
+  return twoDigits;
+}
+
+function getArrondissementValue(item, datasetType) {
+  if (!item.fields) return null;
+  switch (datasetType) {
+    case 'fontaines':
+      return item.fields.commune;
+    case 'equipements':
+      return item.fields.arrondissement;
+    case 'espacesVerts':
+      return item.fields.adresse_codepostal || item.fields.arrondissement;
+    default:
+      return null;
+  }
+}
+
+function normalizeArrondissementValue(value, datasetType) {
+  if (!value) return null;
+  switch (datasetType) {
+    case 'fontaines':
+      const match = value.match(/\b(\d+)(?:ER|EME)?\s*ARRONDISSEMENT\b/i);
+      if (match) {
+        const num = match[1];
+        return num.padStart(2, '0');
+      }
+      return null;
+    case 'equipements':
+    case 'espacesVerts':
+      const digits = value.replace(/\D/g, '');
+      return digits.slice(-2).padStart(2, '0');
+    default:
+      return null;
+  }
+}
 
 function App() {
   const [data, setData] = useState({
@@ -13,12 +57,10 @@ function App() {
   });
   const [filteredData, setFilteredData] = useState([]);
   const [selectedDataset, setSelectedDataset] = useState(() => {
-    // Récupérer le dataset sélectionné depuis le localStorage ou utiliser 'fontaines' par défaut
     return localStorage.getItem('selectedDataset') || 'fontaines';
   });
   const [loading, setLoading] = useState(true);
   const [filters, setFilters] = useState(() => {
-    // Récupérer les filtres depuis le localStorage ou utiliser les valeurs par défaut
     const savedFilters = localStorage.getItem('filters');
     return savedFilters ? JSON.parse(savedFilters) : {
       arrondissement: '',
@@ -32,8 +74,12 @@ function App() {
     };
   });
   const [lastUpdate, setLastUpdate] = useState(null);
+  
+  // États pour la pagination
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(10);
 
-  // Sauvegarder les préférences dans le localStorage à chaque changement
+  // Sauvegarder les préférences dans le localStorage
   useEffect(() => {
     localStorage.setItem('selectedDataset', selectedDataset);
   }, [selectedDataset]);
@@ -41,6 +87,11 @@ function App() {
   useEffect(() => {
     localStorage.setItem('filters', JSON.stringify(filters));
   }, [filters]);
+
+  // Réinitialiser la pagination quand les données filtrées changent
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [filteredData]);
 
   // Chargement des données au montage du composant
   useEffect(() => {
@@ -66,12 +117,15 @@ function App() {
     const currentData = data[selectedDataset] || [];
     let result = [...currentData];
     
-    // Filtre par arrondissement
+    // Filtre par arrondissement (pour tous les datasets)
     if (filters.arrondissement) {
-      result = result.filter(item => 
-        item.fields.arrondissement && 
-        item.fields.arrondissement.includes(filters.arrondissement)
-      );
+      const normalizedFilter = normalizeArrondissementFilter(filters.arrondissement);
+      result = result.filter(item => {
+        const arrondissementValue = getArrondissementValue(item, selectedDataset);
+        if (!arrondissementValue) return false;
+        const normalizedValue = normalizeArrondissementValue(arrondissementValue, selectedDataset);
+        return normalizedValue === normalizedFilter;
+      });
     }
     
     // Filtre par recherche textuelle
@@ -134,6 +188,11 @@ function App() {
     }
   };
 
+  // Calcul des données à afficher pour la page courante
+  const indexOfLastItem = currentPage * itemsPerPage;
+  const indexOfFirstItem = indexOfLastItem - itemsPerPage;
+  const currentItems = filteredData.slice(indexOfFirstItem, indexOfLastItem);
+
   if (loading) {
     return <div className="loading">Chargement des données...</div>;
   }
@@ -148,10 +207,22 @@ function App() {
           filters={filters}
           onFilterChange={handleFilterChange}
         />
-        <DataTable 
-          data={filteredData}
-          datasetType={selectedDataset}
-        />
+        <div className="main-content-wrapper">
+          <DataTable 
+            data={currentItems}
+            datasetType={selectedDataset}
+            totalItems={filteredData.length}
+            currentPage={currentPage}
+            itemsPerPage={itemsPerPage}
+          />
+          <Pagination
+            currentPage={currentPage}
+            totalItems={filteredData.length}
+            itemsPerPage={itemsPerPage}
+            onPageChange={setCurrentPage}
+            onItemsPerPageChange={setItemsPerPage}
+          />
+        </div>
       </div>
     </div>
   );
